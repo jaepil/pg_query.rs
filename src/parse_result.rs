@@ -19,6 +19,7 @@ macro_rules! cast {
 }
 
 impl protobuf::ParseResult {
+    #[cfg(feature = "deparse")]
     pub fn deparse(&self) -> Result<String> {
         crate::deparse(self)
     }
@@ -249,6 +250,7 @@ impl ParseResult {
     }
 
     /// Converts the parsed query back into a SQL string
+    #[cfg(feature = "deparse")]
     pub fn deparse(&self) -> Result<String> {
         crate::deparse(&self.protobuf)
     }
@@ -262,6 +264,7 @@ impl ParseResult {
     /// let result = pg_query::parse(query).unwrap();
     /// assert_eq!(result.truncate(32).unwrap(), "INSERT INTO x (...) VALUES (...)")
     /// ```
+    #[cfg(feature = "deparse")]
     pub fn truncate(&self, max_length: usize) -> Result<String> {
         crate::truncate(&self.protobuf, max_length)
     }

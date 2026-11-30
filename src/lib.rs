@@ -56,8 +56,11 @@ mod protobuf_oneof;
 #[rustfmt::skip]
 pub mod protobuf;
 mod query;
+#[cfg(feature = "summary")]
 mod summary;
+#[cfg(feature = "summary")]
 mod summary_result;
+#[cfg(feature = "deparse")]
 mod truncate;
 
 pub use error::*;
@@ -66,8 +69,11 @@ pub use node_mut::*;
 pub use node_ref::*;
 pub use parse_result::*;
 pub use query::*;
+#[cfg(feature = "summary")]
 pub use summary::*;
+#[cfg(feature = "summary")]
 pub use summary_result::*;
+#[cfg(feature = "deparse")]
 pub use truncate::*;
 
 pub use protobuf::Node;
