@@ -24,6 +24,38 @@ fn catalog() -> PlpgsqlCatalog {
 }
 
 #[test]
+fn unassigned_records_preserve_distinct_declared_type_oids() {
+    let mut types = catalog();
+    let base = types.types[0].clone();
+    let mut expected = Vec::new();
+    for (name, oid) in [("first_row", 2_147_483_670), ("other_row", 2_147_483_671)] {
+        types.types.push(PlpgsqlType {
+            name: name.into(),
+            oid,
+            type_kind: b'c',
+            category: b'C',
+            length: -1,
+            by_value: false,
+            alignment: b'd',
+            storage: b'x',
+            array_oid: 0,
+            base_type_oid: 0,
+            ..base.clone()
+        });
+        expected.push(u64::from(oid));
+    }
+    let parsed = parse_plpgsql_with_catalog("DO $$DECLARE a app.first_row; b app.other_row; BEGIN NULL; END$$", &types).unwrap();
+    let records: Vec<_> = parsed[0]["PLpgSQL_function"]["datums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d.get("PLpgSQL_rec"))
+        .map(|r| r["rectypeid"].as_u64().unwrap())
+        .collect();
+    assert_eq!(records, expected);
+}
+
+#[test]
 fn catalog_domain_declarations_keep_defaults_and_scalar_datums() {
     let parsed = parse_plpgsql_with_catalog("CREATE FUNCTION f(arg app.positive) RETURNS integer AS $$ DECLARE local_value CONSTANT positive NOT NULL := 7; BEGIN RETURN local_value; END $$ LANGUAGE plpgsql", &catalog()).unwrap();
     let datums = parsed[0]["PLpgSQL_function"]["datums"].as_array().unwrap();
