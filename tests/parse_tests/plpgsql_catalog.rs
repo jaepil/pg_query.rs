@@ -134,15 +134,10 @@ fn resolved_return_type_selects_trigger_context_in_both_compile_modes() {
 
     let mut types = catalog();
     types.search_path = vec!["app".into(), "pg_catalog".into()];
-    for (name, body, special_variable) in [
-        ("trigger", "RETURN NEW;", "new"),
-        ("event_trigger", "RETURN;", "tg_event"),
-    ] {
+    for (name, body, special_variable) in [("trigger", "RETURN NEW;", "new"), ("event_trigger", "RETURN;", "tg_event")] {
         types.types[0].name = name.into();
         for mode in [PlpgsqlCompileMode::Validate, PlpgsqlCompileMode::Runtime] {
-            let parse = |source: &str| {
-                parse_plpgsql_with_mode(source, Some(&types), ParseOptions::default(), mode).result
-            };
+            let parse = |source: &str| parse_plpgsql_with_mode(source, Some(&types), ParseOptions::default(), mode).result;
             for spelling in [name.to_owned(), format!("app.{name}")] {
                 let source = format!("CREATE FUNCTION f(v app.{name}) RETURNS {spelling} LANGUAGE plpgsql AS $$ BEGIN RETURN v; END $$");
                 parse(&source).unwrap_or_else(|err| panic!("{spelling} {mode:?}: {err}"));
@@ -150,9 +145,7 @@ fn resolved_return_type_selects_trigger_context_in_both_compile_modes() {
             let source = format!("CREATE FUNCTION f() RETURNS pg_catalog.{name} LANGUAGE plpgsql AS $$ BEGIN {body} END $$");
             let tree = parse(&source).unwrap();
             let datums = tree[0]["PLpgSQL_function"]["datums"].as_array().unwrap();
-            assert!(datums.iter().any(|datum| {
-                datum.as_object().unwrap().values().any(|d| d["refname"] == special_variable)
-            }), "{name} {mode:?}");
+            assert!(datums.iter().any(|datum| { datum.as_object().unwrap().values().any(|d| d["refname"] == special_variable) }), "{name} {mode:?}");
         }
     }
 }
