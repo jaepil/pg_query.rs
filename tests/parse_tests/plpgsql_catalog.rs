@@ -127,3 +127,32 @@ fn malformed_catalog_metadata_is_an_error_and_does_not_poison_later_parses() {
     invalid.types[0].name = "positive\0invalid".into();
     assert!(parse_plpgsql_with_catalog(source, &invalid).is_err());
 }
+
+#[test]
+fn resolved_return_type_selects_trigger_context_in_both_compile_modes() {
+    use pg_query::{parse_plpgsql_with_mode, ParseOptions, PlpgsqlCompileMode};
+
+    let mut types = catalog();
+    types.search_path = vec!["app".into(), "pg_catalog".into()];
+    for (name, body, special_variable) in [
+        ("trigger", "RETURN NEW;", "new"),
+        ("event_trigger", "RETURN;", "tg_event"),
+    ] {
+        types.types[0].name = name.into();
+        for mode in [PlpgsqlCompileMode::Validate, PlpgsqlCompileMode::Runtime] {
+            let parse = |source: &str| {
+                parse_plpgsql_with_mode(source, Some(&types), ParseOptions::default(), mode).result
+            };
+            for spelling in [name.to_owned(), format!("app.{name}")] {
+                let source = format!("CREATE FUNCTION f(v app.{name}) RETURNS {spelling} LANGUAGE plpgsql AS $$ BEGIN RETURN v; END $$");
+                parse(&source).unwrap_or_else(|err| panic!("{spelling} {mode:?}: {err}"));
+            }
+            let source = format!("CREATE FUNCTION f() RETURNS pg_catalog.{name} LANGUAGE plpgsql AS $$ BEGIN {body} END $$");
+            let tree = parse(&source).unwrap();
+            let datums = tree[0]["PLpgSQL_function"]["datums"].as_array().unwrap();
+            assert!(datums.iter().any(|datum| {
+                datum.as_object().unwrap().values().any(|d| d["refname"] == special_variable)
+            }), "{name} {mode:?}");
+        }
+    }
+}
