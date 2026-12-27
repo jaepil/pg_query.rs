@@ -70,11 +70,60 @@ fn it_serializes_as_json() {
 }
 
 #[test]
-fn it_handles_recursion_error() {
-    let query = "SELECT a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(a(b))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))";
-    parse(query).err().unwrap();
-    // TODO: unsure how to unwrap the private fields on a protobuf decode error
-    // assert_eq!(error, Error::Decode("recursion limit reached".into()));
+fn deep_function_arguments_keep_every_call() {
+    let depth = 436;
+    let sql = format!("SELECT {}b{}", "a(".repeat(depth), ")".repeat(depth));
+    let parsed = parse(&sql).unwrap();
+    let nodes = parsed.protobuf.nodes();
+    assert_eq!(nodes.iter().filter(|(n, ..)| matches!(n, NodeRef::FuncCall(_))).count(), depth);
+    assert!(nodes.iter().any(|(n, ..)| matches!(n, NodeRef::ColumnRef(_))));
+}
+
+#[test]
+fn nested_queries_keep_the_outer_reference_in_both_entry_points() {
+    for depth in [0, 12, 15, 16, 24, 32, 64, 128] {
+        let sql = format!("SELECT {}parent.c0{} FROM root AS parent", "(SELECT ".repeat(depth), ")".repeat(depth));
+        let plain = parse(&sql).unwrap();
+        let options = pg_query::parse_with_options(&sql, pg_query::ParseOptions::default());
+        assert!(options.diagnostics.is_empty());
+        for parsed in [plain, options.result.unwrap()] {
+            let nodes = parsed.protobuf.nodes();
+            assert_eq!(nodes.iter().filter(|(n, ..)| matches!(n, NodeRef::SubLink(_))).count(), depth);
+            assert_eq!(nodes.iter().filter(|(n, ..)| matches!(n, NodeRef::SelectStmt(_))).count(), depth + 1);
+            let column = nodes
+                .iter()
+                .find_map(|(node, ..)| match node {
+                    NodeRef::ColumnRef(column) => Some(column),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(usize::try_from(column.location).unwrap(), sql.find("parent.c0").unwrap());
+            let names: Vec<_> = column
+                .fields
+                .iter()
+                .map(|part| match part.node.as_ref().unwrap() {
+                    NodeEnum::String(s) => s.sval.as_str(),
+                    _ => panic!("expected a qualified name"),
+                })
+                .collect();
+            assert_eq!(names, ["parent", "c0"]);
+        }
+    }
+}
+
+#[test]
+fn malformed_nested_query_retains_parser_diagnostics_and_the_next_parse_succeeds() {
+    for depth in [1, 25, 64] {
+        let sql = format!("SELECT {}1{}", "(SELECT ".repeat(depth), ")".repeat(depth - 1));
+        assert!(matches!(parse(&sql), Err(Error::Parse(_))));
+        let outcome = pg_query::parse_with_options(&sql, pg_query::ParseOptions::default());
+        assert!(matches!(outcome.result, Err(Error::ParseDiagnostic(_))));
+        let diagnostic = outcome.diagnostics.last().unwrap();
+        assert_eq!(diagnostic.sqlstate, "42601");
+        assert_eq!(diagnostic.message, "syntax error at end of input");
+        assert_eq!(usize::try_from(diagnostic.cursor_position).unwrap(), sql.len() + 1);
+        parse(&(sql + ")")).unwrap();
+    }
 }
 
 #[test]

@@ -146,6 +146,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("skipping protobuf generation");
     }
 
+    println!("cargo:rerun-if-changed=src/protobuf.rs");
+    println!("cargo:rerun-if-changed=src/protobuf_codegen.rs");
+    let source = std::fs::read_to_string("src/protobuf.rs")?;
+    std::fs::write(out_dir.join("tree_links.rs"), protobuf_codegen::tree_links(&source)?)?;
     Ok(())
 }
 
