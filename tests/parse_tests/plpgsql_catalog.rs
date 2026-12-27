@@ -149,3 +149,29 @@ fn resolved_return_type_selects_trigger_context_in_both_compile_modes() {
         }
     }
 }
+
+#[test]
+fn declared_collations_preserve_components_without_inventing_an_inherited_name() {
+    use pg_query::{parse_plpgsql_with_mode, ParseOptions, PlpgsqlCompileMode};
+    let source = r#"CREATE FUNCTION f(t text) RETURNS text LANGUAGE plpgsql AS $$
+        DECLARE inherited text := t;
+                custom text COLLATE "App.Schema"."Mixed.Case" := t;
+                quoted text COLLATE pg_catalog."C" := t;
+                ordinary text COLLATE SomeName := t;
+        BEGIN RETURN custom; END $$"#;
+    let types = catalog();
+    for mode in [PlpgsqlCompileMode::Validate, PlpgsqlCompileMode::Runtime] {
+        for declarations in [None, Some(&types)] {
+            let result = parse_plpgsql_with_mode(source, declarations, ParseOptions::default(), mode).result.unwrap();
+            let variables = result[0]["PLpgSQL_function"]["datums"].as_array().unwrap();
+            let identifiers = |name: &str| {
+                let variable = variables.iter().map(|entry| &entry["PLpgSQL_var"]).find(|var| var["refname"] == name).unwrap();
+                &variable["datatype"]["PLpgSQL_type"]["collation_identifiers"]
+            };
+            assert!(identifiers("inherited").is_null());
+            assert_eq!(identifiers("custom"), &serde_json::json!(["App.Schema", "Mixed.Case"]));
+            assert_eq!(identifiers("quoted"), &serde_json::json!(["pg_catalog", "C"]));
+            assert_eq!(identifiers("ordinary"), &serde_json::json!(["somename"]));
+        }
+    }
+}
